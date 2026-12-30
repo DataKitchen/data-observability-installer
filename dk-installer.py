@@ -2036,9 +2036,13 @@ class ObsCreateComposeFileStep(CreateComposeFileStepBase):
               MYSQL_SERVICE_HOST: ${DK_OBSERVABILITY_MYSQL_HOST:-database}
               MYSQL_SERVICE_PORT: ${DK_OBSERVABILITY_MYSQL_PORT:-3306}
 
+            x-kafka-client-config: &kafka_client_config
+              KAFKA_SERVICE_HOST: ${DK_OBSERVABILITY_KAFKA_HOST:-broker}
+              KAFKA_SERVICE_PORT: ${DK_OBSERVABILITY_KAFKA_PORT:-9092}
+
             services:
               broker:
-                container_name: kafka
+                container_name: dk-obs-kafka
                 image: apache/kafka:3.9.1
                 restart: always
                 expose: ["9092", "9093"]
@@ -2070,7 +2074,7 @@ class ObsCreateComposeFileStep(CreateComposeFileStepBase):
                   retries: 5
 
               database:
-                container_name: mysql
+                container_name: dk-obs-mysql
                 image: mysql:8.4
                 restart: always
                 expose: ["3306"]
@@ -2082,12 +2086,13 @@ class ObsCreateComposeFileStep(CreateComposeFileStepBase):
                   - mysql_data:/var/lib/mysql
 
                 healthcheck:
-                  test: [ "CMD", "mysqladmin", "ping", "-h", "localhost" ]
+                  test: [ "CMD", "mysqladmin", "ping", "-h", "127.0.0.1" ]
                   interval: 5s
                   retries: 5
+                  start_period: 120s
 
               observability_data_init:
-                container_name: data-init
+                container_name: dk-obs-data-init
                 image: ${DK_OBSERVABILITY_BE_IMAGE:-}
                 restart: on-failure
                 depends_on:
@@ -2097,12 +2102,12 @@ class ObsCreateComposeFileStep(CreateComposeFileStepBase):
                     condition: service_healthy
                 environment:
                   OBSERVABILITY_CONFIG: minikube
-                  <<: [*database_config, *database_client_config]
-                entrypoint: /dk/bin/cli
-                command:  migrate
+                  <<: [*database_config, *database_client_config, *kafka_client_config]
+                entrypoint: ["/bin/sh", "-c"]
+                command: ["/dk/bin/cli migrate && /dk/bin/cli init --topics"]
 
               observability_backend:
-                container_name: back-end
+                container_name: dk-obs-back-end
                 image: ${DK_OBSERVABILITY_BE_IMAGE:-}
                 restart: always
                 depends_on:
@@ -2111,16 +2116,15 @@ class ObsCreateComposeFileStep(CreateComposeFileStepBase):
                 expose: ["5000", "5001", "5003"]
                 environment:
                   OBSERVABILITY_CONFIG: minikube
-                  KAFKA_SERVICE_HOST: ${DK_OBSERVABILITY_KAFKA_HOST:-broker}
-                  KAFKA_SERVICE_PORT: ${DK_OBSERVABILITY_KAFKA_PORT:-9092}
-                  <<: [*database_config, *database_client_config]
+                  <<: [*database_config, *database_client_config, *kafka_client_config]
                 healthcheck:
-                  test: [ "CMD", "/bin/sh", "-c", "supervisorctl -c /dk/supervisord.conf status | grep -q RUNNING" ]
+                  test: [ "CMD", "supervisorctl", "-c", "/dk/supervisord.conf", "status" ]
                   interval: 5s
                   retries: 10
+                  start_period: 60s
 
               observability_ui:
-                container_name: user-interface
+                container_name: dk-obs-user-interface
                 image: ${DK_OBSERVABILITY_UI_IMAGE:-}
                 restart: always
                 depends_on:

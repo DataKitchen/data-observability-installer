@@ -1,4 +1,5 @@
 import json
+import re
 from functools import partial
 from itertools import count
 from pathlib import Path
@@ -115,3 +116,24 @@ def test_obs_compose_without_ssl(obs_install_action, args_mock, compose_path):
     assert "SSL_CERT_FILE" not in contents
     assert "__SSL_UI_ENVIRONMENT__" not in contents
     assert "__SSL_UI_VOLUMES__" not in contents
+
+
+@pytest.mark.integration
+def test_obs_compose_container_names_are_prefixed(obs_install_action, compose_path):
+    with patch.object(obs_install_action, "steps", new=[ObsCreateComposeFileStep]):
+        obs_install_action.execute()
+
+    names = re.findall(r"container_name: (\S+)", compose_path.read_text())
+    assert len(names) == 5
+    assert all(name.startswith("dk-obs-") for name in names)
+
+
+@pytest.mark.integration
+def test_obs_compose_creates_topics_before_backend_starts(obs_install_action, compose_path):
+    with patch.object(obs_install_action, "steps", new=[ObsCreateComposeFileStep]):
+        obs_install_action.execute()
+
+    contents = compose_path.read_text()
+    data_init = contents[contents.index("  observability_data_init:\n") : contents.index("  observability_backend:\n")]
+    assert "/dk/bin/cli migrate && /dk/bin/cli init --topics" in data_init
+    assert "*kafka_client_config" in data_init
